@@ -4,7 +4,7 @@ Ask when a statement was true and when the application knew it. Keep
 the original observation available after a late correction or scheduled
 change. All three runtimes exercise the same [history](fixtures/history.json).
 
-**Source preview** · [Specification](https://github.com/fjellgrunn/specification) · [Conformance](https://github.com/fjellgrunn/conformance) · [Playbook](docs/playbooks.md) · [Agent guide](AGENTS.md) · [TypeScript](https://github.com/fjellgrunn/time) · [Python](https://github.com/fjellgrunn/python-time)
+**Source release 0.1.0** · [Specification](https://github.com/fjellgrunn/specification) · [Conformance](https://github.com/fjellgrunn/conformance) · [Playbook](docs/playbooks.md) · [Agent guide](AGENTS.md) · [TypeScript](https://github.com/fjellgrunn/time) · [Python](https://github.com/fjellgrunn/python-time)
 
 ## Run locally
 

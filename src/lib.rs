@@ -1,7 +1,7 @@
 //! Effective and recorded time over trusted, append-only Item versions.
 use fjell_schema::{Domain, Invalid, identity, item, key, snapshot};
 use serde_json::{Value as V, json};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, BinaryHeap, HashMap};
 use time::{PrimitiveDateTime, macros::format_description};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +47,7 @@ fn stamp(t: &str) -> Result<()> {
 fn time(t: &V) -> Result<&str> {
     t.as_str().ok_or(Error::Clock)
 }
-fn event(d: &Domain, x: &V) -> Result<()> {
+fn event(d: &Domain, x: &V) -> Result<V> {
     check(
         x.as_object().is_some_and(|o| {
             o.len() == 4
@@ -73,13 +73,25 @@ fn event(d: &Domain, x: &V) -> Result<()> {
             && time(&e["updated"]["at"])? <= recorded
             && (e["deleted"]["at"].is_null() || e["deleted"]["at"] == effective),
         Error::Clock,
-    )
+    )?;
+    Ok(json!({"record":row,"effective":effective,"until":x["until"],"recorded":recorded}))
 }
 fn overlap(a: &V, b: &V) -> Result<bool> {
     Ok(
         (a["until"].is_null() || time(&b["effective"])? < time(&a["until"])?)
             && (b["until"].is_null() || time(&a["effective"])? < time(&b["until"])?),
     )
+}
+// Sort only the temporary index at a recording instant, never its delivery log.
+fn finish(groups: &mut HashMap<String, Vec<&V>>) -> Result<()> {
+    for group in groups.values_mut() {
+        group.sort_unstable_by(|a, b| a["effective"].as_str().cmp(&b["effective"].as_str()));
+        for pair in group.windows(2) {
+            check(!overlap(pair[0], pair[1])?, Error::Ambiguous)?;
+        }
+    }
+    groups.clear();
+    Ok(())
 }
 fn events(raw: &V) -> Result<&Vec<V>> {
     raw.as_array().ok_or(Error::Event)
@@ -95,25 +107,24 @@ pub fn history(d: &Domain, scope: &str, raw: &V) -> Result<V> {
     )?;
     let mut at_time: HashMap<String, Vec<&V>> = HashMap::new();
     let mut last = "";
+    let mut normalized = vec![];
     for c in events(raw)? {
-        event(d, c)?;
+        normalized.push(event(d, c)?);
         let known = time(&c["recorded"])?;
         check(last <= known, Error::Order)?;
         if last != known {
-            at_time.clear();
+            finish(&mut at_time)?;
         }
         let group = at_time.entry(identity(&c["record"]["key"])?).or_default();
-        for old in group.iter() {
-            check(!overlap(old, c)?, Error::Ambiguous)?;
-        }
         group.push(c);
         last = known;
     }
+    finish(&mut at_time)?;
     Ok(
-        json!({"format":"fjell.history/1","scope":scope,"domain":d.as_value()["name"],"version":d.as_value()["version"],"events":raw}),
+        json!({"format":"fjell.history/1","scope":scope,"domain":d.as_value()["name"],"version":d.as_value()["version"],"events":normalized}),
     )
 }
-fn checked(d: &Domain, h: &V, scope: &str) -> Result<()> {
+fn checked(d: &Domain, h: &V, scope: &str) -> Result<V> {
     check(
         h.as_object().is_some_and(|o| o.len() == 5)
             && h["format"] == "fjell.history/1"
@@ -122,38 +133,24 @@ fn checked(d: &Domain, h: &V, scope: &str) -> Result<()> {
             && h["version"].as_f64() == d.as_value()["version"].as_f64(),
         Error::Scope,
     )?;
-    history(d, scope, &h["events"])?;
-    Ok(())
-}
-fn same(a: &V, b: &V) -> bool {
-    match (a, b) {
-        (V::Number(x), V::Number(y)) => x.as_f64() == y.as_f64(),
-        (V::Array(x), V::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
-        }
-        (V::Object(x), V::Object(y)) => {
-            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
-        }
-        _ => a == b,
-    }
+    history(d, scope, &h["events"])
 }
 pub fn append(d: &Domain, h: &V, scope: &str, c: &V) -> Result<V> {
-    checked(d, h, scope)?;
-    event(d, c)?;
-    let mut rows = events(&h["events"])?.clone();
-    if rows.iter().any(|e| same(e, c)) {
-        return Ok(h.clone());
+    let mut checked = checked(d, h, scope)?;
+    let normalized = event(d, c)?;
+    let rows = checked["events"].as_array_mut().ok_or(Error::Event)?;
+    if rows.contains(&normalized) {
+        return Ok(checked);
     }
-    rows.push(c.clone());
-    history(d, scope, &V::Array(rows))
+    rows.push(normalized);
+    history(d, scope, &checked["events"])
 }
 fn active(c: &V, t: &str) -> bool {
     c["effective"].as_str().is_some_and(|s| s <= t) && c["until"].as_str().is_none_or(|s| t < s)
 }
-fn select<'a>(d: &Domain, h: &'a V, scope: &str, k: &V, known_at: &str) -> Result<Vec<&'a V>> {
+fn select<'a>(d: &Domain, h: &'a V, k: &V, known_at: &str) -> Result<Vec<&'a V>> {
     stamp(known_at)?;
     let token = identity(&key(d, k)?)?;
-    checked(d, h, scope)?;
     let mut rows = vec![];
     for e in events(&h["events"])? {
         if time(&e["recorded"])? <= known_at && identity(&e["record"]["key"])? == token {
@@ -172,7 +169,8 @@ fn live(c: Option<&V>) -> V {
 }
 pub fn as_of(d: &Domain, h: &V, scope: &str, k: &V, effective: &str, known_at: &str) -> Result<V> {
     stamp(effective)?;
-    let rows = select(d, h, scope, k, known_at)?;
+    let h = checked(d, h, scope)?;
+    let rows = select(d, &h, k, known_at)?;
     Ok(live(winner(&rows, effective)))
 }
 /// Require all parents and refs to be resolvable at these two clocks.
@@ -185,7 +183,7 @@ pub fn snapshot_at(
 ) -> Result<Vec<V>> {
     stamp(effective)?;
     stamp(known_at)?;
-    checked(d, h, scope)?;
+    let h = checked(d, h, scope)?;
     let mut map = HashMap::new();
     for (i, e) in events(&h["events"])?.iter().enumerate() {
         if time(&e["recorded"])? > known_at || !active(e, effective) {
@@ -219,7 +217,8 @@ pub fn timeline(
     stamp(from)?;
     stamp(until)?;
     check(from < until, Error::Interval)?;
-    let rows = select(d, h, scope, k, known_at)?;
+    let h = checked(d, h, scope)?;
+    let rows = select(d, &h, k, known_at)?;
     let mut points = BTreeSet::from([from, until]);
     for c in &rows {
         for t in [&c["effective"], &c["until"]] {
@@ -234,8 +233,27 @@ pub fn timeline(
     let points = points.into_iter().collect::<Vec<_>>();
     let mut out: Vec<V> = vec![];
     let mut last = None;
+    // Process each effective boundary once. Heap indices encode recording order.
+    let mut upcoming = (0..rows.len()).collect::<Vec<_>>();
+    upcoming.sort_unstable_by(|&a, &b| {
+        rows[b]["effective"]
+            .as_str()
+            .cmp(&rows[a]["effective"].as_str())
+    });
+    let mut active_indices = BinaryHeap::new();
     for pair in points.windows(2) {
-        let c = winner(&rows, pair[0]);
+        while let Some(&i) = upcoming.last()
+            && time(&rows[i]["effective"])? <= pair[0]
+        {
+            upcoming.pop();
+            active_indices.push(i);
+        }
+        while let Some(&i) = active_indices.peek()
+            && !active(rows[i], pair[0])
+        {
+            active_indices.pop();
+        }
+        let c = active_indices.peek().map(|&i| rows[i]);
         if let Some(prev) = out.last_mut()
             && last == c
         {

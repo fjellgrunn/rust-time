@@ -111,3 +111,59 @@ fn expiry() {
     pair[1]["effective"] = e[5]["effective"].clone();
     assert!(history(&d, S, &pair).is_ok());
 }
+
+#[test]
+fn bounded_corrections_and_reversed_intervals() {
+    let d = domain(&read("ledger")).unwrap();
+    let x = read("history");
+    let k = &x["key"];
+    let stamp = |n: i32| format!("2027-01-{n:02}T00:00:00.000Z");
+    let fact = |first, end: Option<i32>, known, amount: i32| {
+        let mut row = x["events"][2]["record"].clone();
+        row["amountMinor"] = json!(amount);
+        json!({"record":row,"effective":stamp(first),"until":end.map(stamp),"recorded":stamp(known)})
+    };
+    let mut records = json!([
+        fact(8, None, 1, 80),
+        fact(2, Some(8), 1, 20),
+        fact(3, Some(9), 2, 30),
+        fact(5, Some(6), 3, 50),
+        fact(1, Some(12), 11, 110)
+    ]);
+    records[1]["record"]["amountMinor"] = json!(20.0);
+    records[1]["record"]["key"]["pk"] = json!(-0.0);
+    let log = history(&d, S, &records).unwrap();
+    assert_eq!(log["events"][1]["record"]["amountMinor"], json!(20));
+    assert_eq!(log["events"][1]["record"]["key"]["pk"], json!(0));
+    let cuts = timeline(&d, &log, S, k, &stamp(1), &stamp(11), &stamp(10)).unwrap();
+    assert_eq!(cuts.len(), 6);
+    for (c, (day, n)) in cuts.iter().zip([
+        (1, V::Null),
+        (2, json!(20)),
+        (3, json!(30)),
+        (5, json!(50)),
+        (6, json!(30)),
+        (9, json!(80)),
+    ]) {
+        assert_eq!(c["from"], stamp(day));
+        assert_eq!(c["record"]["amountMinor"], n);
+        assert_eq!(
+            as_of(&d, &log, S, k, &stamp(day), &stamp(10)).unwrap(),
+            c["record"]
+        );
+    }
+    assert_eq!(
+        timeline(&d, &log, S, k, &stamp(2), &stamp(10), &stamp(11))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(matches!(
+        history(
+            &d,
+            S,
+            &json!([records[0], records[1], fact(7, Some(10), 1, 70)])
+        ),
+        Err(Error::Ambiguous)
+    ));
+}
