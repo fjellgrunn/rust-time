@@ -1,4 +1,10 @@
+[![Fjell Time · Rust. Ask what was known on a given date.](https://raw.githubusercontent.com/fjellgrunn/.github/852d51c72c2be6148576036a765d66b113c54f45/art/rust-time.jpg)](https://getfjell.com/time.html?language=rust)
+
+[Field guide](https://getfjell.com/time.html?language=rust) · [Diagram](https://getfjell.com/diagrams.html?language=rust#flow-time) · [Connections](https://getfjell.com/architecture.html?language=rust#part-time) · [Playbook](https://github.com/fjellgrunn/rust-time/blob/5bf0231c92ef6163289b503f6c0c1421b7f4ccb4/docs/playbooks.md) · [For agents](https://getfjell.com/agents.html)
+
 # Fjell Time · Rust
+
+> Reproduce a historical answer. Keep the statement date fixed and advance the knowledge date across a correction.
 
 Ask when a statement was true and when the application knew it. Keep
 the original observation available after a late correction or scheduled
