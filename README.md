@@ -1,14 +1,24 @@
-[![Fjell Time · Rust. Ask what was known on a given date.](https://raw.githubusercontent.com/fjellgrunn/.github/852d51c72c2be6148576036a765d66b113c54f45/art/rust-time.jpg)](https://getfjell.com/time.html?language=rust)
+# fjell-time · Rust
 
-[Field guide](https://getfjell.com/time.html?language=rust) · [Diagram](https://getfjell.com/diagrams.html?language=rust#flow-time) · [Connections](https://getfjell.com/architecture.html?language=rust#part-time) · [Playbook](https://github.com/fjellgrunn/rust-time/blob/5bf0231c92ef6163289b503f6c0c1421b7f4ccb4/docs/playbooks.md) · [For agents](https://getfjell.com/agents.html)
+Append corrections to an Item history and reconstruct a record or snapshot at an effective date and a knowledge date.
 
-# Fjell Time · Rust
+[Source release 0.1.0](https://github.com/fjellgrunn/rust-time/tree/5bf0231c92ef6163289b503f6c0c1421b7f4ccb4) · [Tests](tests) · [Integration checks](docs/playbooks.md)
 
-> Reproduce a historical answer. Keep the statement date fixed and advance the knowledge date across a correction.
+## Read a corrected value
 
-Ask when a statement was true and when the application knew it. Keep
-the original observation available after a late correction or scheduled
-change. All three runtimes exercise the same [history](fixtures/history.json).
+Keep the effective date fixed and issue two reads with different knowledge dates. If a correction was recorded between them, the first read must still return the value known at the earlier time.
+
+**Public API** · `history`, `append`, `as_of`, `snapshot_at`, `timeline`
+
+## Install in an application
+
+Use Rust 1.89 or later with Git. Add this line under `[dependencies]` in `Cargo.toml`.
+
+```toml
+fjell-time = { git = "https://github.com/fjellgrunn/rust-time", rev = "5bf0231c92ef6163289b503f6c0c1421b7f4ccb4" }
+```
+
+[API reference](https://getfjell.com/time.html?language=rust) · [Diagram](https://getfjell.com/diagrams.html?language=rust#flow-time) · [Dependencies](https://getfjell.com/architecture.html?language=rust#part-time)
 
 **Source release 0.1.0** · [Specification](https://github.com/fjellgrunn/specification) · [Conformance](https://github.com/fjellgrunn/conformance) · [Playbook](docs/playbooks.md) · [Agent guide](AGENTS.md) · [TypeScript](https://github.com/fjellgrunn/time) · [Python](https://github.com/fjellgrunn/python-time)
 
@@ -29,7 +39,7 @@ let graph = snapshot_at(&d, &log, scope, effective, known_at)?;
 ```
 [Run all eight point queries](examples/demo.rs).
 
-## Two clocks
+## Effective time and knowledge time
 
 A debit of −1250 minor units was effective on November 2. A correction to
 −1150 was recorded on November 5 and applies back to the second. A scheduled
@@ -70,7 +80,5 @@ Use a durable append log, a single authoritative ordering and a transaction
 for concurrent writers. Authorization and retention govern all historical
 reads. A tombstone is a logical event. Earlier sensitive data remains in
 the underlying log. Establish a separate erasure policy before production.
-
-
 
 The synthetic Cup and Ledger records are adapted from [example-team](https://github.com/fjellgrunn/example-team/tree/785acd728d555d5a5e91841f5bb22b3ba64e72cc/fixtures) under Apache-2.0.
